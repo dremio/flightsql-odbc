@@ -193,5 +193,35 @@ TEST(PopulateCallOptionsTest, GenericOptionWithSpaces) {
   ASSERT_TRUE(headers.empty());
 }
 
+TEST(PopulateCallOptionsTest, CatalogIsNotForwardedAsGenericHeader) {
+  FlightSqlConnection connection(odbcabstraction::V_3);
+  connection.SetClosed(false);
+
+  // `CATALOG` is sent as a `"catalog"` session option, not as a passthrough header.
+  // This is not tested because it requires a live server.
+  Connection::ConnPropertyMap properties;
+  properties[FlightSqlConnection::CATALOG] = "my-project";
+  auto options = connection.PopulateCallOptions(properties);
+  ASSERT_TRUE(options.headers.empty());
+}
+
+TEST(GetCatalogTest, ReturnsValueWhenSet) {
+  Connection::ConnPropertyMap properties;
+  properties[FlightSqlConnection::CATALOG] = "my-project";
+
+  const boost::optional<std::string> actual_catalog = FlightSqlConnection::GetCatalog(properties);
+
+  EXPECT_TRUE(actual_catalog);
+  EXPECT_EQ("my-project", *actual_catalog);
+}
+
+TEST(GetCatalogTest, ReturnsNoneWhenMissingOrEmpty) {
+  EXPECT_FALSE(FlightSqlConnection::GetCatalog(Connection::ConnPropertyMap()));
+
+  Connection::ConnPropertyMap properties;
+  properties[FlightSqlConnection::CATALOG] = "";
+  EXPECT_FALSE(FlightSqlConnection::GetCatalog(properties));
+}
+
 } // namespace flight_sql
 } // namespace driver

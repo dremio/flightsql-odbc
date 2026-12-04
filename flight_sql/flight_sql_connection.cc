@@ -74,6 +74,7 @@ const std::string FlightSqlConnection::SEND_PING_FRAME = "SendPingFrame";
 const std::string FlightSqlConnection::PING_FRAME_INTERVAL_MS = "PingFrameIntervalMilliseconds";
 const std::string FlightSqlConnection::PING_FRAME_TIMEOUT_MS = "PingFrameTimeoutMilliseconds";
 const std::string FlightSqlConnection::MAX_PINGS_WITHOUT_DATA = "MaxPingsWithoutData";
+const std::string FlightSqlConnection::CATALOG = "catalog";
 
 const std::vector<std::string> FlightSqlConnection::ALL_KEYS = {
     FlightSqlConnection::DSN, FlightSqlConnection::DRIVER, FlightSqlConnection::HOST, FlightSqlConnection::PORT,
@@ -83,7 +84,7 @@ const std::vector<std::string> FlightSqlConnection::ALL_KEYS = {
     FlightSqlConnection::USE_WIDE_CHAR, FlightSqlConnection::USE_EXTENDED_FLIGHTSQL_BUFFER, FlightSqlConnection::CHUNK_BUFFER_CAPACITY,
     FlightSqlConnection::HIDE_SQL_TABLES_LISTING, FlightSqlConnection::SEND_PING_FRAME,
     FlightSqlConnection::PING_FRAME_INTERVAL_MS, FlightSqlConnection::PING_FRAME_TIMEOUT_MS,
-    FlightSqlConnection::MAX_PINGS_WITHOUT_DATA};
+    FlightSqlConnection::MAX_PINGS_WITHOUT_DATA, FlightSqlConnection::CATALOG};
 
 namespace {
 
@@ -142,7 +143,8 @@ const std::set<std::string, odbcabstraction::CaseInsensitiveComparator> BUILT_IN
     FlightSqlConnection::SEND_PING_FRAME,
     FlightSqlConnection::PING_FRAME_INTERVAL_MS,
     FlightSqlConnection::PING_FRAME_TIMEOUT_MS,
-    FlightSqlConnection::MAX_PINGS_WITHOUT_DATA
+    FlightSqlConnection::MAX_PINGS_WITHOUT_DATA,
+    FlightSqlConnection::CATALOG
 };
 
 Connection::ConnPropertyMap::const_iterator
@@ -175,6 +177,8 @@ std::shared_ptr<FlightSqlSslConfig> LoadFlightSslConfigs(const Connection::ConnP
 void FlightSqlConnection::Connect(const ConnPropertyMap &properties,
                                   std::vector<std::string> &missing_attr) {
   try {
+    has_catalog_session_option_ = false;
+
     auto flight_ssl_configs = LoadFlightSslConfigs(properties);
 
     Location location = BuildLocation(properties, missing_attr, flight_ssl_configs);
@@ -205,6 +209,7 @@ void FlightSqlConnection::Connect(const ConnPropertyMap &properties,
 
     PopulateMetadataSettings(properties);
     PopulateCallOptions(properties);
+    PopulateCatalogSessionOption(properties);
   } catch (...) {
     attribute_[CONNECTION_DEAD] = static_cast<uint32_t>(SQL_TRUE);
     sql_client_.reset();
@@ -306,6 +311,15 @@ boost::optional<int> FlightSqlConnection::GetMaxPingsWithoutData(const ConnPrope
   }
 }
 
+boost::optional<std::string> FlightSqlConnection::GetCatalog(const ConnPropertyMap &connPropertyMap) {
+  auto it = connPropertyMap.find(FlightSqlConnection::CATALOG);
+  if (it == connPropertyMap.end() || it->second.empty()) {
+    return boost::none;
+  }
+
+  return it->second;
+}
+
 const FlightCallOptions &
 FlightSqlConnection::PopulateCallOptions(const ConnPropertyMap &props) {
   // Set CONNECTION_TIMEOUT attribute or LOGIN_TIMEOUT depending on if this
@@ -340,6 +354,33 @@ FlightSqlConnection::PopulateCallOptions(const ConnPropertyMap &props) {
   }
 
   return call_options_;
+}
+
+void FlightSqlConnection::PopulateCatalogSessionOption(const ConnPropertyMap &properties) {
+  boost::optional<std::string> catalog = GetCatalog(properties);
+  if (!catalog) {
+    return;
+  }
+
+  attribute_[CURRENT_CATALOG] = *catalog;
+
+  // this sends the catalog (project) to the server as a "catalog" session option
+  // through the SetSessionOptions RPC.
+  arrow::flight::SetSessionOptionsRequest request;
+  request.session_options["catalog"] = arrow::flight::SessionOptionValue(*catalog);
+  arrow::Result<arrow::flight::SetSessionOptionsResult> result =
+      sql_client_->SetSessionOptions(call_options_, request);
+  ThrowIfNotOK(result.status());
+
+  if (!result->errors.empty()) {
+    std::string error_message = "Failed to set catalog session option(s):";
+    for (const auto &error : result->errors) {
+      error_message += " " + error.first + "=" + arrow::flight::ToString(error.second.value) + ";";
+    }
+    throw DriverException(error_message);
+  }
+
+  has_catalog_session_option_ = true;
 }
 
 FlightClientOptions
@@ -449,6 +490,11 @@ void FlightSqlConnection::Close() {
     throw DriverException("Connection already closed.");
   }
 
+  if (has_catalog_session_option_) {
+    ThrowIfNotOK(
+        sql_client_->CloseSession(call_options_, arrow::flight::CloseSessionRequest()).status());
+  }
+
   sql_client_.reset();
   closed_ = true;
   attribute_[CONNECTION_DEAD] = static_cast<uint32_t>(SQL_TRUE);
@@ -506,7 +552,7 @@ Connection::Info FlightSqlConnection::GetInfo(uint16_t info_type) {
 FlightSqlConnection::FlightSqlConnection(OdbcVersion odbc_version, const std::string &driver_version)
     : diagnostics_("Apache Arrow", "Flight SQL", odbc_version),
       odbc_version_(odbc_version), info_(call_options_, sql_client_, driver_version),
-      closed_(true) {
+      closed_(true), has_catalog_session_option_(false) {
   attribute_[CONNECTION_DEAD] = static_cast<uint32_t>(SQL_TRUE);
   attribute_[LOGIN_TIMEOUT] = static_cast<uint32_t>(0);
   attribute_[CONNECTION_TIMEOUT] = static_cast<uint32_t>(0);

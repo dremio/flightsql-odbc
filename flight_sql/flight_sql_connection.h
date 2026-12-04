@@ -40,8 +40,11 @@ private:
   odbcabstraction::Diagnostics diagnostics_;
   odbcabstraction::OdbcVersion odbc_version_;
   bool closed_;
+  bool has_catalog_session_option_;
 
   void PopulateMetadataSettings(const Connection::ConnPropertyMap &connPropertyMap);
+
+  void PopulateCatalogSessionOption(const ConnPropertyMap &properties);
 
 public:
   static const std::vector<std::string> ALL_KEYS;
@@ -68,6 +71,7 @@ public:
   static const std::string PING_FRAME_INTERVAL_MS;
   static const std::string PING_FRAME_TIMEOUT_MS;
   static const std::string MAX_PINGS_WITHOUT_DATA;
+  static const std::string CATALOG;
 
   explicit FlightSqlConnection(odbcabstraction::OdbcVersion odbc_version, const std::string &driver_version = "0.9.0.0");
 
@@ -125,6 +129,8 @@ public:
   static boost::optional<int> GetPingFrameTimeoutMilliseconds(const ConnPropertyMap &connPropertyMap);
 
   static boost::optional<int> GetMaxPingsWithoutData(const ConnPropertyMap &connPropertyMap);
+
+  static boost::optional<std::string> GetCatalog(const ConnPropertyMap &connPropertyMap);
 };
 } // namespace flight_sql
 } // namespace driver
