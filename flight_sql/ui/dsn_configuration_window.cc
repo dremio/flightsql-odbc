@@ -144,6 +144,13 @@ int DsnConfigurationWindow::CreateConnectionSettingsGroup(int posX, int posY, in
 
     rowPos += INTERVAL + ROW_HEIGHT;
 
+    val = config.Get(FlightSqlConnection::CATALOG).c_str();
+    labels.push_back(CreateLabel(labelPosX, rowPos, LABEL_WIDTH, ROW_HEIGHT,
+        "Catalog:", ChildId::CATALOG_LABEL));
+    catalogEdit = CreateEdit(editPosX, rowPos, editSizeX, ROW_HEIGHT, val, ChildId::CATALOG_EDIT);
+
+    rowPos += INTERVAL + ROW_HEIGHT;
+
     connectionSettingsGroupBox = CreateGroupBox(posX, posY, sizeX, rowPos - posY,
         "Connection settings", ChildId::CONNECTION_SETTINGS_GROUP_BOX);
 
@@ -310,11 +317,12 @@ void DsnConfigurationWindow::SelectTab(int tabIndex) {
     nameEdit->SetVisible(COMMON_TAB == tabIndex);
     serverEdit->SetVisible(COMMON_TAB == tabIndex);
     portEdit->SetVisible(COMMON_TAB == tabIndex);
+    catalogEdit->SetVisible(COMMON_TAB == tabIndex);
     authTypeComboBox->SetVisible(COMMON_TAB == tabIndex);
     userEdit->SetVisible(COMMON_TAB == tabIndex);
     passwordEdit->SetVisible(COMMON_TAB == tabIndex);
     authTokenEdit->SetVisible(COMMON_TAB == tabIndex);
-    for (size_t i = 0; i < 7; ++i) {
+    for (size_t i = 0; i < 8; ++i) {
         labels[i]->SetVisible(COMMON_TAB == tabIndex);
     }
 
@@ -328,7 +336,7 @@ void DsnConfigurationWindow::SelectTab(int tabIndex) {
     propertyList->SetVisible(ADVANCED_TAB == tabIndex);
     addButton->SetVisible(ADVANCED_TAB == tabIndex);
     deleteButton->SetVisible(ADVANCED_TAB == tabIndex);
-    for (size_t i = 7; i < labels.size(); ++i) {
+    for (size_t i = 8; i < labels.size(); ++i) {
         labels[i]->SetVisible(ADVANCED_TAB == tabIndex);
     }
 }
@@ -379,6 +387,8 @@ void DsnConfigurationWindow::SaveParameters(Configuration& targetConfig)
     catch (std::exception&) {
         throw odbcabstraction::DriverException("Invalid port value.");
     }
+    catalogEdit->GetText(text);
+    targetConfig.Set(FlightSqlConnection::CATALOG, text);
 
     if (0 == authTypeComboBox->GetSelection())
     {
